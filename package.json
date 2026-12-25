@@ -1,9 +1,10 @@
 {
   "name": "woningnet-watcher",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "test": "node --test",
     "check": "node --env-file-if-exists=.env src/index.js",
     "dry-run": "node --env-file-if-exists=.env src/index.js --dry-run",
     "dry-run:huur": "node --env-file-if-exists=.env src/index.js --dry-run --only=huur",
@@ -11,6 +12,6 @@
     "seed": "node --env-file-if-exists=.env src/index.js --seed"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   }
 }

@@ -8,6 +8,8 @@
 // price range, plus a "Datums" block with sale, build and delivery dates. They
 // are only fetched once per project; the result is cached in the seen-store.
 
+import { request } from './http.js';
+
 const ORIGIN = 'https://nieuwbouw.nl';
 const PAGE_SIZE = 18;
 const MAX_PAGES = 10;
@@ -16,7 +18,7 @@ const UA =
   '(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 
 async function getHtml(url) {
-  const res = await fetch(url, {
+  const res = await request(url, {
     headers: { 'User-Agent': UA, Accept: 'text/html', 'Accept-Language': 'nl-NL,nl;q=0.9' },
   });
   if (!res.ok) throw new Error(`GET ${url} returned ${res.status}`);
@@ -160,6 +162,11 @@ export async function fetchProjects(municipalities, kind = 'koop') {
       }
       if (cards.length < PAGE_SIZE) break;
     }
+  }
+
+  // There is always something for sale in these gemeenten; huur can be empty.
+  if (!seen.size && kind === 'koop') {
+    throw new Error('nieuwbouw.nl shows no projects at all; its card markup probably changed (src/nieuwbouw.js)');
   }
 
   return [...seen.values()];

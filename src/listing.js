@@ -20,6 +20,31 @@ function formatAddress({ Straatnaam, Huisnummer, Huisletter, HuisnummerToevoegin
 
 export function normalize(raw) {
   const { Adres: adres, Eenheid: eenheid } = raw;
+  const cluster = raw.Cluster ?? {};
+
+  // A cluster is one publication for several homes, usually nieuwbouw. Its
+  // Eenheid is all zeroes; the real numbers are min/max pairs on Cluster.
+  const size = raw.IsCluster
+    ? {
+        address: cluster.Naam,
+        units: cluster.AantalEenheden,
+        rent: num(cluster.PrijsMin),
+        rentMax: num(cluster.PrijsMax) || num(cluster.PrijsMin),
+        roomsMin: cluster.AantalKamersMin,
+        rooms: cluster.AantalKamersMax || cluster.AantalKamersMin,
+        areaMin: num(cluster.WoonVertrekkenTotOppMin),
+        area: num(cluster.WoonVertrekkenTotOppMax) || num(cluster.WoonVertrekkenTotOppMin),
+      }
+    : {
+        address: formatAddress(adres),
+        units: 1,
+        rent: num(eenheid.NettoHuur),
+        rentMax: num(eenheid.NettoHuur),
+        roomsMin: eenheid.AantalKamers,
+        rooms: eenheid.AantalKamers,
+        areaMin: num(eenheid.WoonVertrekkenTotOpp) || num(eenheid.TotaleOppervlakte),
+        area: num(eenheid.WoonVertrekkenTotOpp) || num(eenheid.TotaleOppervlakte),
+      };
 
   // "Loting" and "vrije sector" are independent axes, not one category: a home
   // can be a vrije-sector home that is allocated by lottery.
@@ -33,32 +58,30 @@ export function normalize(raw) {
   const isKoop = /koop/i.test(
     `${raw.PublicatieModule} ${raw.PublicatieModel} ${eenheid.Bestemming ?? ''}`,
   );
-  const cluster = raw.Cluster ?? {};
   const price = cluster.PrijsMinBekend ? num(cluster.PrijsMin) : null;
 
   return {
     id: raw.Id,
     url: DETAIL_URL + raw.Id,
-    address: formatAddress(adres),
     postcode: adres.Postcode,
     city: adres.Woonplaats,
     district: adres.Wijk,
 
-    rent: num(eenheid.NettoHuur),
+    // For a cluster these span all its homes. rent is the cheapest, rooms and
+    // area the largest, so filters keep it if any home in it could fit.
+    ...size,
     grossRent: num(eenheid.Brutohuur),
-    rooms: eenheid.AantalKamers,
-    area: num(eenheid.WoonVertrekkenTotOpp) || num(eenheid.TotaleOppervlakte),
 
-    type: eenheid.DetailSoort,
+    type: eenheid.DetailSoort || cluster.DetailSoort,
     energyLabel: eenheid.EnergieLabel,
-    landlord: eenheid.Eigenaar,
+    landlord: eenheid.Eigenaar || cluster.Eigenaar,
     floor: raw.Verdieping,
     hasElevator: raw.HeeftLift,
-    accessibility: eenheid.Toegankelijkheid,
+    accessibility: eenheid.Toegankelijkheid || cluster.Toegankelijkheid,
 
     // Doelgroep is who the home is *suited* for; label is the hard restriction
     // the portal advertises on the card ("Jongeren", "Senioren", or none).
-    targetGroup: eenheid.Doelgroep,
+    targetGroup: eenheid.Doelgroep || cluster.Doelgroep,
     label: raw.PublicatieLabel || '',
     contract: raw.ContractVorm,
 

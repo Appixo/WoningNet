@@ -13,13 +13,12 @@
 import { fetchProjects, fetchProjectDetail } from './nieuwbouw.js';
 import { pointInPolygon } from './geo.js';
 import { notifyProjects } from './notify.js';
+import { isOpenStatus } from './status.js';
 import { readJson, writeJson } from './store.js';
 
 const DETAIL_CONCURRENCY = 4;
 const RETENTION_DAYS = 90;
 
-// "In verkoop", "Voorverkoop", "Inschrijving open", "Beschikbaar", "In verhuur"
-const OPEN_STATUS = /verkoop|verhuur|inschrijv|beschikbaar/i;
 const eq = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 const includesAny = (haystack, needle) => haystack.some((h) => eq(h, needle));
 
@@ -119,7 +118,7 @@ export async function runProjects({ kind, label, config: cfg, extraItems = [], s
   const projects = store.projects ?? {};
 
   // nieuwbouw.nl changes a few times a week, not a few times an hour. Poll it
-  // far less often than DAK; the workflow still runs every 10 minutes for huur.
+  // far less often than DAK; the workflow itself is scheduled every 10 minutes for huur.
   const intervalMinutes = cfg.intervalMinutes ?? 60;
   const sinceLast = store.checkedAt ? Date.now() - new Date(store.checkedAt).getTime() : Infinity;
   if (!dryRun && !seedOnly && sinceLast < intervalMinutes * 60 * 1000) {
@@ -176,7 +175,7 @@ export async function runProjects({ kind, label, config: cfg, extraItems = [], s
     if (verdict.matched) {
       if (!prev) {
         events.push({ kind: 'new', item });
-      } else if (!eq(prev.status, item.status) && OPEN_STATUS.test(item.status) && !OPEN_STATUS.test(prev.status)) {
+      } else if (isOpenStatus(item.status) && !isOpenStatus(prev.status)) {
         events.push({ kind: 'sale-start', from: prev.status, item });
       }
     }

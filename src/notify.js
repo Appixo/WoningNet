@@ -5,7 +5,11 @@
 // The huur and koop channels each have their own webhook, so each can go to
 // its own Discord channel and be muted or shared independently.
 
+import { request, sleep } from './http.js';
+import { isOpenStatus } from './status.js';
+
 const EMBEDS_PER_MESSAGE = 10;
+const MAX_RATE_LIMIT_WAITS = 5;
 
 const euro = (amount) =>
   new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(amount);
@@ -19,18 +23,19 @@ function formatDeadline(iso) {
   }).format(date);
 }
 
-async function post(webhookUrl, payload) {
-  const res = await fetch(webhookUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+async function post(webhookUrl, payload, waits = 0) {
+  // No blind retries here: a message that did arrive would be posted twice.
+  const res = await request(
+    webhookUrl,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) },
+    { delays: [] },
+  );
 
-  // Discord answers 429 with the wait time; one retry is enough at this volume.
-  if (res.status === 429) {
+  // Discord answers 429 with the time to wait.
+  if (res.status === 429 && waits < MAX_RATE_LIMIT_WAITS) {
     const { retry_after: retryAfter = 2 } = await res.json().catch(() => ({}));
-    await new Promise((resolve) => setTimeout(resolve, (retryAfter + 0.5) * 1000));
-    return post(webhookUrl, payload);
+    await sleep((retryAfter + 0.5) * 1000);
+    return post(webhookUrl, payload, waits + 1);
   }
 
   if (!res.ok) {
@@ -61,20 +66,24 @@ function huurTags(listing) {
   if (listing.isLoting) tags.push('LOTING');
   if (listing.isVrijeSector) tags.push('VRIJE SECTOR');
   if (listing.isNieuwbouw) tags.push('NIEUWBOUW');
-  if (listing.label) tags.push(listing.label.toUpperCase());
+  const label = listing.label.toUpperCase();
+  if (label && !tags.includes(label)) tags.push(label);
   return tags;
 }
 
+// "3", or "2 - 3" for a cluster whose homes differ.
+const range = (min, max, format = String) => (min === max ? format(max) : `${format(min)} - ${format(max)}`);
+
 function huurEmbed(listing) {
   return {
-    title: `${listing.address}, ${listing.city}`,
+    title: `${listing.address}, ${listing.city}${listing.units > 1 ? ` (${listing.units} woningen)` : ''}`,
     url: listing.url,
     description: [listing.district, huurTags(listing).join(' · ')].filter(Boolean).join('\n'),
     color: huurColor(listing),
     fields: [
-      { name: 'Huur', value: euro(listing.rent), inline: true },
-      { name: 'Kamers', value: String(listing.rooms), inline: true },
-      { name: 'Oppervlakte', value: `${listing.area} m²`, inline: true },
+      { name: 'Huur', value: listing.rentMax ? range(listing.rent, listing.rentMax, euro) : 'onbekend', inline: true },
+      { name: 'Kamers', value: range(listing.roomsMin, listing.rooms), inline: true },
+      { name: 'Oppervlakte', value: `${range(listing.areaMin, listing.area)} m²`, inline: true },
       { name: 'Type', value: listing.type || 'onbekend', inline: true },
       { name: 'Energielabel', value: listing.energyLabel || 'onbekend', inline: true },
       { name: 'Verhuurder', value: listing.landlord || 'onbekend', inline: true },
@@ -94,12 +103,10 @@ export async function notifyHuur(webhookUrl, listings) {
 
 // ---------------------------------------------------------------- koop ----
 
-const OPEN_STATUS = /verkoop|verhuur|inschrijv|beschikbaar/i;
-
 function koopColor(event) {
   if (event.item.source === 'DĀK') return 0x00b8d9;     // teal — corporation selling
   if (event.kind === 'sale-start') return 0xeb5757;     // red — just opened, act now
-  if (OPEN_STATUS.test(event.item.status)) return 0x27ae60; // green — open
+  if (isOpenStatus(event.item.status)) return 0x27ae60; // green — open
   return 0xf2c94c;                                      // yellow — announced, register interest
 }
 
@@ -154,4 +161,29 @@ export async function notifyProjects(webhookUrl, events, kind = 'koop') {
         ? `🏗️ **${plural(started, 'project', 'projecten')} in verkoop gegaan** — inschrijven kan nu`
         : `🏗️ **${plural(n, 'nieuwe koopkans', 'nieuwe koopkansen')}** in jouw gebied`;
   await send(webhookUrl, header, events.map((event) => koopEmbed(event, kind)));
+}
+
+// -------------------------------------------------------------- health ----
+
+const SOURCE_NAMES = {
+  huur: 'DĀK (huurwoningen)',
+  'huur:nieuwbouw': 'nieuwbouw.nl (huurprojecten)',
+  koop: 'nieuwbouw.nl (koopprojecten)',
+};
+
+export async function notifyHealth(webhookUrl, events) {
+  await send(
+    webhookUrl,
+    undefined,
+    events.map(({ type, source, since, error }) => {
+      const name = SOURCE_NAMES[source] ?? source;
+      return type === 'down'
+        ? {
+            title: `⚠️ ${name} werkt niet`,
+            description: `Geen meldingen van deze bron sinds ${formatDeadline(since)}.\n\`\`\`${error.slice(0, 1000)}\`\`\``,
+            color: 0x828282,
+          }
+        : { title: `✅ ${name} werkt weer`, description: `Lag eruit sinds ${formatDeadline(since)}.`, color: 0x27ae60 };
+    }),
+  );
 }

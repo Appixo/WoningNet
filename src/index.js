@@ -12,6 +12,10 @@
 //
 // State lives in data/*.json, committed back by the GitHub Action. That is the
 // whole persistence layer: no database, no server, nothing to pay for.
+//
+// A source that cannot be reached does not fail the run: src/health.js reports it
+// on Discord once it has been down for a while. The run only exits non-zero for
+// things Discord cannot tell you about: a missing webhook, or Discord refusing it.
 
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -19,8 +23,11 @@ import { fileURLToPath } from 'node:url';
 
 import { fetchAanbod } from './dak.js';
 import { normalize } from './listing.js';
+import { updateHealth } from './health.js';
 import { runHuur } from './huur.js';
 import { runKoop, runProjects } from './koop.js';
+import { notifyHealth } from './notify.js';
+import { readJson, writeJson } from './store.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -30,91 +37,119 @@ const seedOnly = args.includes('--seed');
 const only = args.find((a) => a.startsWith('--only='))?.slice('--only='.length) ?? null;
 const enabled = (channel) => only === null || only === channel;
 
-async function main() {
-  const config = JSON.parse(await readFile(join(ROOT, 'config.json'), 'utf8'));
-  const failures = [];
+const HUUR = 'DISCORD_WEBHOOK_URL';
+const KOOP = 'DISCORD_WEBHOOK_URL_KOOP';
+const WEBHOOK_FOR = { huur: HUUR, 'huur:nieuwbouw': HUUR, koop: KOOP };
 
-  let dak = { region: 'DĀK', listings: [] };
-  try {
-    const { region, listings } = await fetchAanbod();
-    dak = { region, listings: listings.map(normalize) };
-  } catch (error) {
-    failures.push(`huur: ${error.message}`);
-    console.error(`[huur] DĀK fetch failed: ${error.message}`);
+const dataPath = (name) => join(ROOT, 'data', name);
+
+async function reportHealth(results) {
+  const path = dataPath('health.json');
+  const { data } = await readJson(path, {});
+  const { state, events } = updateHealth(data, results);
+
+  const undelivered = [];
+  for (const webhook of [HUUR, KOOP]) {
+    const mine = events.filter((event) => WEBHOOK_FOR[event.source] === webhook);
+    if (!mine.length) continue;
+    try {
+      await notifyHealth(process.env[webhook], mine);
+    } catch (error) {
+      undelivered.push(`${mine.map((e) => `${e.source} ${e.type}`).join(', ')} (${error.message})`);
+    }
   }
 
-  if (enabled('huur') && dak.region !== 'DĀK') {
-    const webhookUrl = process.env.DISCORD_WEBHOOK_URL;
-    if (!webhookUrl && !dryRun && !seedOnly) {
-      throw new Error('DISCORD_WEBHOOK_URL is not set — add it as a repository secret');
-    }
+  if (JSON.stringify(state) !== JSON.stringify(data)) await writeJson(path, state);
+  if (undelivered.length) throw new Error(`Could not report on Discord: ${undelivered.join('; ')}`);
+}
+
+async function main() {
+  const config = JSON.parse(await readFile(join(ROOT, 'config.json'), 'utf8'));
+  const sends = !dryRun && !seedOnly;
+  const shared = { dryRun, seedOnly };
+
+  if (sends && enabled('huur') && !process.env[HUUR]) {
+    throw new Error(`${HUUR} is not set. Add it as a repository secret.`);
+  }
+
+  // null when a source was handled fine, otherwise what went wrong.
+  const results = {};
+  const attempt = async (source, fn) => {
     try {
-      await runHuur({
+      await fn();
+      results[source] ??= null;
+    } catch (error) {
+      results[source] = error.message;
+      // "::warning::" shows up on the run's page in GitHub without failing it.
+      console.log(`${process.env.GITHUB_ACTIONS ? '::warning::' : ''}[${source}] Failed: ${error.message}`);
+    }
+  };
+
+  // DĀK serves both channels: its huurwoningen, and the odd koopwoning.
+  let dak = null;
+  await attempt('huur', async () => {
+    const { region, listings } = await fetchAanbod();
+    dak = { region, listings: listings.map(normalize) };
+  });
+
+  if (enabled('huur') && dak) {
+    await attempt('huur', () =>
+      runHuur({
+        ...shared,
         config,
         region: dak.region,
         listings: dak.listings.filter((l) => !l.isKoop),
-        storePath: join(ROOT, 'data', 'seen.json'),
-        webhookUrl,
-        dryRun,
-        seedOnly,
-      });
-    } catch (error) {
-      failures.push(`huur: ${error.message}`);
-      console.error(`[huur] Failed: ${error.message}`);
-    }
+        storePath: dataPath('seen.json'),
+        webhookUrl: process.env[HUUR],
+      }),
+    );
   }
 
-  // Nieuwbouw huurprojecten go to the huur channel. They do not depend on DĀK,
-  // so they run even when the DĀK fetch failed.
+  // Nieuwbouw huurprojecten share the huur channel but not its source, so they
+  // run even when DĀK is down.
   if (enabled('huur') && config.nieuwbouwHuur?.enabled !== false) {
-    const webhookUrl = process.env.DISCORD_WEBHOOK_URL;
-    if (webhookUrl || dryRun || seedOnly) {
-      try {
-        await runProjects({
-          kind: 'huur',
-          label: 'huur:nieuwbouw',
-          config: { ...config.koop, ...config.nieuwbouwHuur },
-          extraItems: [],
-          storePath: join(ROOT, 'data', 'seen-huur-projects.json'),
-          webhookUrl,
-          dryRun,
-          seedOnly,
-        });
-      } catch (error) {
-        failures.push(`huur:nieuwbouw: ${error.message}`);
-        console.error(`[huur:nieuwbouw] Failed: ${error.message}`);
-      }
-    }
+    await attempt('huur:nieuwbouw', () =>
+      runProjects({
+        ...shared,
+        kind: 'huur',
+        label: 'huur:nieuwbouw',
+        config: { ...config.koop, ...config.nieuwbouwHuur },
+        storePath: dataPath('seen-huur-projects.json'),
+        webhookUrl: process.env[HUUR],
+      }),
+    );
   }
 
   if (enabled('koop') && config.koop?.enabled !== false) {
-    const webhookUrl = process.env.DISCORD_WEBHOOK_URL_KOOP;
-    if (!webhookUrl && !dryRun && !seedOnly) {
+    if (sends && !process.env[KOOP]) {
       // The koop channel must never take the huur alerts down with it: without
       // its own webhook it simply sits out this run.
-      console.warn('[koop] DISCORD_WEBHOOK_URL_KOOP is not set — skipping the koop channel');
+      console.warn(`[koop] ${KOOP} is not set. Skipping the koop channel.`);
     } else {
-      try {
-        await runKoop({
+      await attempt('koop', () =>
+        runKoop({
+          ...shared,
           config: config.koop,
-          dakKoop: dak.listings.filter((l) => l.isKoop),
-          storePath: join(ROOT, 'data', 'seen-koop.json'),
-          webhookUrl,
-          dryRun,
-          seedOnly,
-        });
-      } catch (error) {
-        failures.push(`koop: ${error.message}`);
-        console.error(`[koop] Failed: ${error.message}`);
-      }
+          dakKoop: dak?.listings.filter((l) => l.isKoop) ?? [],
+          storePath: dataPath('seen-koop.json'),
+          webhookUrl: process.env[KOOP],
+        }),
+      );
     }
   }
 
+  if (sends) {
+    await reportHealth(results);
+    return;
+  }
+
+  // By hand you want to know right away, so here any failure does count.
   if (dryRun) console.log('\nDry run: nothing sent, nothing saved.');
-  if (failures.length) throw new Error(failures.join('; '));
+  const failed = Object.keys(results).filter((source) => results[source]);
+  if (failed.length) throw new Error(`could not check ${failed.join(', ')}`);
 }
 
 main().catch((error) => {
   console.error(`Failed: ${error.message}`);
-  process.exit(1);
+  process.exitCode = 1;
 });

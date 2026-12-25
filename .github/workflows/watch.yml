@@ -2,10 +2,10 @@ name: Watch woningaanbod
 
 on:
   schedule:
-    # Every 10 minutes. GitHub queues cron jobs on a best-effort basis, so in
-    # practice expect a run every 10-20 minutes — plenty for a portal that
-    # publishes a handful of homes a day.
-    - cron: '*/10 * * * *'
+    # Asks for every 10 minutes, but GitHub drops most scheduled runs of busy
+    # crons: in practice this repo got 4 to 10 runs a day. Homes stay open for
+    # days, so that is enough. The odd offset avoids the rush on the whole hour.
+    - cron: '7-59/10 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -24,12 +24,13 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Check for new listings
         env:
@@ -38,10 +39,14 @@ jobs:
         run: node src/index.js ${{ inputs.dry_run && '--dry-run' || '' }}
 
       - name: Remember what we alerted on
-        if: ${{ !inputs.dry_run }}
+        # Also when the check failed: whatever was sent before that must be saved,
+        # or the same alerts go out again on every run.
+        if: ${{ !cancelled() && !inputs.dry_run }}
         run: |
           git config user.name  'woningnet-watcher'
           git config user.email 'actions@github.com'
           git add data/*.json
-          git diff --cached --quiet || git commit -m "chore: update seen listings"
+          git diff --cached --quiet && exit 0
+          git commit -m "chore: update seen listings"
+          git pull --rebase
           git push

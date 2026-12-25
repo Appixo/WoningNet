@@ -24,7 +24,7 @@ export function matches(listing, config) {
     return reject(`city ${listing.city} is excluded`);
   }
 
-  if (listing.rent < (config.minRent ?? 0)) {
+  if (listing.rentMax < (config.minRent ?? 0)) {
     return reject(`rent EUR${listing.rent} below minRent`);
   }
   if (config.maxRent != null && listing.rent > config.maxRent) {
@@ -37,8 +37,8 @@ export function matches(listing, config) {
   if (listing.area < (config.minArea ?? 0)) {
     return reject(`${listing.area}m2 below minArea`);
   }
-  if (config.maxArea != null && listing.area > config.maxArea) {
-    return reject(`${listing.area}m2 above maxArea`);
+  if (config.maxArea != null && listing.areaMin > config.maxArea) {
+    return reject(`${listing.areaMin}m2 above maxArea`);
   }
 
   if (config.types?.length && !includesAny(config.types, listing.type)) {

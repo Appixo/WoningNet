@@ -3,8 +3,8 @@
 Two watchers in one repo, each with its own Discord channel:
 
 - **huur** — polls the public woningaanbod of [utrecht.mijndak.nl](https://utrecht.mijndak.nl/Woningaanbod)
-  every ~10 minutes and posts new sociale-huur / vrije-sector listings that
-  match your criteria. Also posts new nieuwbouw **huurprojecten** from
+  several times a day and posts new sociale-huur / vrije-sector listings that
+  match your criteria, including nieuwbouw clusters (one listing for several homes). Also posts new nieuwbouw **huurprojecten** from
   nieuwbouw.nl inside your area (hourly, same area and gemeenten as koop).
 - **koop** — polls [nieuwbouw.nl](https://nieuwbouw.nl) hourly for nieuwbouw
   projects inside an area you draw on the map and under a price ceiling, plus
@@ -193,6 +193,10 @@ npm run seed
 npm run check
 ```
 
+```bash
+npm test
+```
+
 `dry-run` reports only (`dry-run:huur` / `dry-run:koop` for one channel).
 `seed` marks everything currently online as seen without alerting, for both
 channels. `check` is the real thing. Add `--only=huur` or `--only=koop` to any
@@ -249,20 +253,30 @@ sale are not covered. If you want a renovation-project feed, that needs a
 source that does not block bots.
 
 Both channels fail independently: a DĀK outage does not stop the koop check and
-vice versa. The run exits non-zero if either failed, so it shows up red in the
-Actions tab.
+vice versa.
+
+### When a source breaks
+
+Short hiccups (a dropped connection, a 503) are retried within the run. If a
+source still fails, the run stays green with a warning and the failure is counted
+in `data/health.json`. Once a source has failed at least 3 runs in a row over at
+least 12 hours, you get one ⚠️ message in its Discord channel, a reminder each
+week, and a ✅ when it works again.
+
+A run only turns red, and GitHub only emails you, when Discord cannot tell you:
+the huur webhook secret is missing, or Discord refuses the outage message.
 
 ## Maintenance
 
 - GitHub disables scheduled workflows in repos with **no commits for 60 days**.
   This one commits `data/*.json` whenever listings change, so it keeps itself
   alive under normal use.
-- If huur alerts stop, check the Actions tab. A failed run with
-  "Could not find the apiVersion" means the portal was restructured and
-  `src/dak.js` needs re-inspecting.
+- A ⚠️ message with "Could not find the apiVersion" or "does not accept our
+  version tokens" means the portal changed its generated JavaScript. Compare the
+  `callDataAction(...)` calls there with `findApiVersion` in `src/dak.js`. This
+  happened in December 2026, when a GUID was added to those calls.
 - If koop dry-runs start reporting 0 projects for a gemeente that clearly has
   some, nieuwbouw.nl changed its card markup; re-inspect `src/nieuwbouw.js`.
-- DĀK is polled about 144 times a day and nieuwbouw.nl about 24 times a day
-  (six to eight pages each: koop and huur lists per gemeente) — comparable to
-  leaving the sites open in a browser tab, and far below anything that would
-  look abusive.
+- The schedule asks for a run every 10 minutes, but GitHub drops most of them: in
+  practice there were 4 to 10 runs a day in late 2026. Homes stay open for days,
+  so nothing is missed, but alerts can be some hours late.

@@ -19,6 +19,7 @@
 // always read fresh — hardcoding them means silently returning zero results
 // after the portal's next release.
 
+import { request } from './http.js';
 import { buildScreenVariables } from './payload.js';
 
 const ORIGIN = 'https://utrecht.mijndak.nl';
@@ -35,10 +36,15 @@ const baseHeaders = () => ({
   'User-Agent': UA,
 });
 
-// Both callDataAction(...) and callServerAction(...) register as
-//   ("<name>", "<endpoint>", "<apiVersion>", ...
-function findApiVersion(js, actionName, source) {
-  const pattern = new RegExp(`"${actionName}",\\s*"[^"]*",\\s*"([^"]+)"`);
+class StaleVersionError extends Error {}
+
+// The generated client registers every call as
+//   ("<name>", "<endpoint>", "<apiVersion>", ...          server actions
+//   ("<name>", "<guid>", "<endpoint>", "<apiVersion>", ... data actions, since Dec 2026
+// The apiVersion always directly follows the endpoint, so look for that pair
+// rather than counting arguments from the name.
+export function findApiVersion(js, actionName, source) {
+  const pattern = new RegExp(`"/?screenservices/[^"]*/(?:Action)?${actionName}",\\s*"([^"]+)"`);
   const match = pattern.exec(js);
   if (!match) {
     throw new Error(
@@ -50,7 +56,7 @@ function findApiVersion(js, actionName, source) {
 }
 
 async function getText(path) {
-  const res = await fetch(ORIGIN + path, { headers: { 'User-Agent': UA } });
+  const res = await request(ORIGIN + path, { headers: { 'User-Agent': UA } });
   if (!res.ok) throw new Error(`GET ${path} returned ${res.status}`);
   return res.text();
 }
@@ -64,7 +70,7 @@ function csrfFromCookie(nr2Users) {
 
 // The first call 403s for anonymous visitors, but it is what mints the cookies.
 async function openSession() {
-  const res = await fetch(`${ORIGIN}/screenservices/DAKWP/ActionOnApplicationReadyServerActions`, {
+  const res = await request(`${ORIGIN}/screenservices/DAKWP/ActionOnApplicationReadyServerActions`, {
     method: 'POST',
     headers: baseHeaders(),
     body: JSON.stringify({
@@ -90,7 +96,7 @@ async function openSession() {
 
 function makeCaller({ cookie, csrf }) {
   return async function call(path, body) {
-    const res = await fetch(ORIGIN + path, {
+    const res = await request(ORIGIN + path, {
       method: 'POST',
       headers: {
         ...baseHeaders(),
@@ -102,14 +108,16 @@ function makeCaller({ cookie, csrf }) {
       body: JSON.stringify(body),
     });
 
-    const json = await res.json();
+    const json = await res.json().catch(() => {
+      throw new Error(`${path} returned ${res.status} without JSON`);
+    });
     if (json.exception) {
       throw new Error(`${path} was rejected: ${json.exception.message}`);
     }
     if (json.versionInfo?.hasApiVersionChanged || json.versionInfo?.hasModuleVersionChanged) {
-      throw new Error(
-        `${path}: version tokens went stale mid-request (the portal deployed). ` +
-          'This resolves itself on the next run.',
+      throw new StaleVersionError(
+        `${path}: the portal does not accept our version tokens. If this keeps happening, ` +
+          'its client JS changed format and findApiVersion in src/dak.js needs updating.',
       );
     }
     return json.data ?? {};
@@ -141,6 +149,17 @@ function clientVariablesFor(swv) {
  * from (Aanbod / Loting / VrijeSector / MiddenHuur / Koop / ParkerenOverig).
  */
 export async function fetchAanbod() {
+  try {
+    return await fetchOnce();
+  } catch (error) {
+    // The portal can deploy between reading the tokens and using them. Starting
+    // over with fresh tokens fixes that; failing twice means something else.
+    if (!(error instanceof StaleVersionError)) throw error;
+    return fetchOnce();
+  }
+}
+
+async function fetchOnce() {
   const [session, moduleVersion, screenJs, moduleJs] = await Promise.all([
     openSession(),
     getText('/moduleservices/moduleversioninfo').then((t) => JSON.parse(t).versionToken),
@@ -188,6 +207,10 @@ export async function fetchAanbod() {
     // The portal can repeat a home across lists; Id is the stable key.
     for (const item of value.List) if (!seen.has(item.Id)) seen.set(item.Id, item);
   }
+
+  // The region always has dozens of homes online. Zero means the request or the
+  // response changed, which must not pass for a quiet day.
+  if (!seen.size) throw new Error('Portal returned an empty aanbod, which is never right for a whole region');
 
   return { region: swv.Naam, listings: [...seen.values()] };
 }
