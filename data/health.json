@@ -1,8 +1,1 @@
-{
-  "huur": {
-    "failures": 1,
-    "since": "2026-12-25T21:58:32.267Z",
-    "error": "Discord webhook returned 400: {\"embeds\": [\"4\"]}",
-    "alertedAt": null
-  }
-}
+{}
