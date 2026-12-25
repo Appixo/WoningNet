@@ -39,18 +39,49 @@ async function post(webhookUrl, payload, waits = 0) {
   }
 
   if (!res.ok) {
-    throw new Error(`Discord webhook returned ${res.status}: ${await res.text()}`);
+    const error = new Error(`Discord webhook returned ${res.status}: ${await res.text()}`);
+    error.status = res.status;
+    throw error;
   }
 }
 
-async function send(webhookUrl, header, embeds) {
+// Calls onSent(index) for every embed that arrived, so that the caller can
+// remember those even when a later one fails.
+async function send(webhookUrl, header, embeds, onSent = () => {}) {
+  let content = header;
+  const deliver = async (part) => {
+    await post(webhookUrl, { content, embeds: part, allowed_mentions: { parse: [] } });
+    content = undefined;
+  };
+
+  let refused = null;
   for (let i = 0; i < embeds.length; i += EMBEDS_PER_MESSAGE) {
-    await post(webhookUrl, {
-      content: i === 0 ? header : undefined,
-      embeds: embeds.slice(i, i + EMBEDS_PER_MESSAGE),
-      allowed_mentions: { parse: [] },
-    });
+    const batch = embeds.slice(i, i + EMBEDS_PER_MESSAGE);
+    try {
+      await deliver(batch);
+      batch.forEach((_, j) => onSent(i + j));
+    } catch (error) {
+      if (error.status !== 400) throw error;
+      // One invalid embed makes Discord refuse the whole message. Send them one
+      // by one, without the photo (the usual culprit), so the rest gets through.
+      for (const [j, { image, ...embed }] of batch.entries()) {
+        try {
+          await deliver([embed]);
+          onSent(i + j);
+        } catch (single) {
+          if (single.status !== 400) throw single;
+          refused ??= new Error(`${single.message} (for ${embed.title})`);
+        }
+      }
+    }
   }
+  if (refused) throw refused;
+}
+
+// The portal serves photo links with raw spaces in them, which Discord refuses.
+// Parsing encodes those; a link that cannot be parsed is left out.
+function image(url) {
+  return url && URL.canParse(url) ? { image: { url: new URL(url).href } } : {};
 }
 
 // ---------------------------------------------------------------- huur ----
@@ -89,16 +120,17 @@ function huurEmbed(listing) {
       { name: 'Verhuurder', value: listing.landlord || 'onbekend', inline: true },
       { name: 'Reageren tot', value: formatDeadline(listing.closesAt), inline: false },
     ],
-    ...(listing.photo ? { image: { url: listing.photo } } : {}),
+    ...image(listing.photo),
     footer: { text: `DĀK regio Utrecht · id ${listing.id}` },
     timestamp: listing.publishedAt,
   };
 }
 
-export async function notifyHuur(webhookUrl, listings) {
+export async function notifyHuur(webhookUrl, listings, onSent) {
   if (!listings.length) return;
   const n = listings.length;
-  await send(webhookUrl, `🏠 **${n} nieuwe woning${n === 1 ? '' : 'en'}** in regio Utrecht`, listings.map(huurEmbed));
+  const header = `🏠 **${n} nieuwe woning${n === 1 ? '' : 'en'}** in regio Utrecht`;
+  await send(webhookUrl, header, listings.map(huurEmbed), onSent);
 }
 
 // ---------------------------------------------------------------- koop ----
@@ -139,7 +171,7 @@ function koopEmbed(event, kind) {
     description: [headline, [item.district, item.types].filter(Boolean).join(' · ')].filter(Boolean).join('\n'),
     color: koopColor(event),
     fields,
-    ...(item.photo ? { image: { url: item.photo } } : {}),
+    ...image(item.photo),
     footer: {
       text: [item.source, item.municipality ? `gemeente ${item.municipality}` : null, item.id].filter(Boolean).join(' · '),
     },
@@ -147,7 +179,7 @@ function koopEmbed(event, kind) {
   };
 }
 
-export async function notifyProjects(webhookUrl, events, kind = 'koop') {
+export async function notifyProjects(webhookUrl, events, kind = 'koop', onSent) {
   if (!events.length) return;
   const n = events.length;
   const started = events.filter((e) => e.kind === 'sale-start').length;
@@ -160,7 +192,7 @@ export async function notifyProjects(webhookUrl, events, kind = 'koop') {
       : started
         ? `🏗️ **${plural(started, 'project', 'projecten')} in verkoop gegaan** — inschrijven kan nu`
         : `🏗️ **${plural(n, 'nieuwe koopkans', 'nieuwe koopkansen')}** in jouw gebied`;
-  await send(webhookUrl, header, events.map((event) => koopEmbed(event, kind)));
+  await send(webhookUrl, header, events.map((event) => koopEmbed(event, kind)), onSent);
 }
 
 // -------------------------------------------------------------- health ----

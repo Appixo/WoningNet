@@ -224,14 +224,25 @@ export async function runProjects({ kind, label, config: cfg, extraItems = [], s
   }
 
   if (events.length) {
-    await notifyProjects(webhookUrl, events, kind);
+    const unsent = new Set(events);
+    try {
+      await notifyProjects(webhookUrl, events, kind, (i) => unsent.delete(events[i]));
+    } finally {
+      // Also when sending failed halfway: remember what arrived, and put the rest
+      // back as it was so the next run tries again without waiting an hour.
+      for (const { item } of unsent) {
+        if (projects[item.id]) nextProjects[item.id] = projects[item.id];
+        else delete nextProjects[item.id];
+      }
+      if (unsent.size) nextStore.checkedAt = store.checkedAt;
+      await writeJson(storePath, nextStore);
+    }
     console.log(`${tag} Sent ${events.length} alert${events.length === 1 ? '' : 's'}:`);
     for (const event of events) console.log(describeEvent(event));
   } else {
     console.log(`${tag} Nothing new.`);
+    await writeJson(storePath, nextStore);
   }
-
-  await writeJson(storePath, nextStore);
 }
 
 /** The koop channel: nieuwbouw.nl koopprojecten plus DĀK koop. */

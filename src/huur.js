@@ -66,12 +66,19 @@ export async function runHuur({ config, region, listings, storePath, webhookUrl,
   }
 
   if (fresh.length) {
-    await notifyHuur(webhookUrl, fresh);
+    const unsent = new Set(fresh);
+    try {
+      await notifyHuur(webhookUrl, fresh, (i) => unsent.delete(fresh[i]));
+    } finally {
+      // Also when sending failed halfway: what arrived must not be sent again,
+      // and what did not arrive must be tried again next run.
+      for (const listing of unsent) delete nextEntries[listing.id];
+      await writeJson(storePath, { entries: nextEntries });
+    }
     console.log(`[huur] Sent ${fresh.length} alert${fresh.length === 1 ? '' : 's'}:`);
     for (const listing of fresh) console.log(`  ${listing.city}, ${listing.address} — ${listing.url}`);
   } else {
     console.log('[huur] No new listings.');
+    await writeJson(storePath, { entries: nextEntries });
   }
-
-  await writeJson(storePath, { entries: nextEntries });
 }

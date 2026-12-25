@@ -115,6 +115,44 @@ test('alerts once per home', async () => {
   assert.match(sent[0].embeds[0].title, /Hoeufftlaan .* \(5 woningen\)/);
 });
 
+// Like the real Discord: refuses a message if any embed in it is invalid.
+function fakeDiscord({ refuse = () => false } = {}) {
+  const arrived = [];
+  globalThis.fetch = async (url, options) => {
+    const { embeds } = JSON.parse(options.body);
+    const bad = embeds.findIndex((e) => refuse(e) || /\s/.test(e.image?.url ?? ''));
+    if (bad !== -1) return Response.json({ embeds: [String(bad)] }, { status: 400 });
+    arrived.push(...embeds);
+    return new Response(null, { status: 204 });
+  };
+  return arrived;
+}
+
+async function huurRunner(listings) {
+  const storePath = join(await mkdtemp(join(tmpdir(), 'woningnet-')), 'seen.json');
+  await writeFile(storePath, '{"entries":{}}');
+  return () => runHuur({ config, region: 'x', listings, storePath, webhookUrl: 'https://discord.test/hook' });
+}
+
+const homes = (n) => Array.from({ length: n }, (_, i) => ({ ...normalize(raw.cluster), id: `h${i}`, address: `Straat ${i}` }));
+
+test('sends a photo link with spaces in a form Discord accepts', async () => {
+  const [home] = homes(1);
+  const arrived = fakeDiscord();
+  await (await huurRunner([{ ...home, photo: 'https://img.test/3523 CC/a.jpg' }]))();
+  assert.equal(arrived[0].image.url, 'https://img.test/3523%20CC/a.jpg');
+});
+
+test('one home Discord refuses does not block or repeat the others', async () => {
+  const run = await huurRunner(homes(13));
+  let arrived = fakeDiscord({ refuse: (e) => e.title.startsWith('Straat 4,') });
+  await assert.rejects(run(), /400.*Straat 4,/);
+  assert.equal(arrived.length, 12);
+  arrived = fakeDiscord();
+  await run();
+  assert.deepEqual(arrived.map((e) => e.title.split(',')[0]), ['Straat 4']);
+});
+
 test('retries a hiccup, but not a refusal', async () => {
   const answer = (statuses) => {
     let calls = 0;
