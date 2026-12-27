@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 
+import { byChance, chanceOf } from '../src/chance.js';
 import { disqualifiedBy, parseProfile, readConditions } from '../src/conditions.js';
 import { fetchAanbod, findApiVersion } from '../src/dak.js';
 import { matches } from '../src/filter.js';
@@ -154,6 +155,78 @@ test('leaves out a home you do not qualify for, but not one it cannot check', as
   await run();
   assert.deepEqual(arrived.map((e) => e.title.split(',')[0]), ['Straat 1', 'Straat 2']);
   assert.match(arrived[1].fields.at(-1).value, /niet worden gelezen/);
+});
+
+// ---- your chances ----
+
+const me = { income: 40000, persons: 1, age: 29, registered: '2020-01-01', ties: ['Dorp aan de Rivier'] };
+const at = Date.parse('2024-01-01');
+const chance = (priority, { profile = me, now = at, ...listing } = {}) =>
+  chanceOf({ rooms: 2, priority, ...listing }, profile, { minimumIncome: limits, typicalWait: { twoRooms: 9, larger: 12 } }, now);
+const LOW = 'Je hebt een laag inkomen';
+const TIE = 'Je hebt een maatschappelijke binding met Dorp aan de Rivier';
+const WAIT = 'Inschrijfduur';
+
+test('local priority is a good chance, unless a large group goes before it', () => {
+  assert.equal(chance([TIE, LOW, WAIT]).level, 'good');
+  assert.equal(chance(['Je maakt gebruik van een urgentie', 'Je huishouden bestaat uit maximaal 2 personen', TIE, WAIT]).level, 'good');
+  const later = chance(['Je huishouden bestaat uit minimaal 3 personen', TIE, WAIT]);
+  assert.equal(later.level, 'fair');
+  assert.match(later.reason, /3 of meer gaan eerst/);
+  assert.equal(chance(['Je hebt een maatschappelijke binding met Dorp', WAIT]).level, 'poor');
+});
+
+test('an age group only helps as far as the next line', () => {
+  const young = 'Je bent jonger dan 30 jaar';
+  assert.equal(chance([young, WAIT]).level, 'good');
+  assert.equal(chance([young, LOW, WAIT]).level, 'fair');
+  assert.match(chance([young, WAIT], { profile: { ...me, age: 30 } }).reason, /onder de 30 gaan voor/);
+  const older = 'Jij of je partner bent ouder dan 55 en jonger dan 65 jaar. Ben jij 65 jaar of ouder, dan geldt alleen de hoogste voorrang';
+  assert.match(chance([older, WAIT]).reason, /55-plussers gaan voor/);
+});
+
+test('otherwise a large group before you, a loting or the inschrijfduur decides', () => {
+  assert.equal(chance([LOW, 'Loting'], { isLoting: true }).level, 'poor');
+  assert.equal(chance([LOW, 'Loting'], { isLoting: true, profile: { ...me, income: 30250 } }).level, 'fair');
+  assert.equal(chance(['Loting'], { isLoting: true }).level, 'fair');
+  assert.equal(chance([WAIT]).level, 'poor');
+  assert.equal(chance([WAIT], { now: Date.parse('2027-06-01') }).level, 'fair');
+  assert.equal(chance([WAIT], { now: Date.parse('2029-06-01') }).level, 'good');
+  assert.equal(chance([WAIT], { now: Date.parse('2029-06-01'), rooms: 4 }).level, 'fair');
+});
+
+test('gives no chance when it cannot tell', () => {
+  assert.equal(chance([WAIT], { profile: null }), null);
+  assert.equal(chance([]), null);
+  assert.equal(chance(undefined), null);
+  assert.equal(chance([LOW, WAIT], { profile: { persons: 1 } }), null);
+  assert.equal(chance([WAIT], { profile: { persons: 1 } }), null);
+  assert.equal(chance([TIE, WAIT], { profile: { persons: 1, registered: '2010-01-01' } }), null);
+});
+
+test('reads the extra profile keys, and refuses wrong ones without showing them', () => {
+  assert.deepEqual(parseProfile('{"registered":"2020-01-31","ties":["Dorp"]}'), { persons: 1, registered: '2020-01-31', ties: ['Dorp'] });
+  for (const bad of ['{"registered":"31-01-2020"}', '{"registered":"2020-13-45"}', '{"ties":"Geheimdorp"}', '{"ties":[""]}', '{"x":1}']) {
+    assert.throws(() => parseProfile(bad), (e) => /PROFILE is not valid/.test(e.message) && !/Geheim|2020/.test(e.message), bad);
+  }
+});
+
+test('sends the best chances first, and still sends every home once', async () => {
+  const lists = { h0: [LOW, WAIT], h1: [], h2: [TIE, WAIT], h3: ['Loting'] };
+  const listings = homes(4);
+  listings[3].isLoting = true;
+  const run = await huurRunner(listings, {
+    profile: { ...me },
+    fetchDetails: async (id) => ({ SorteerCriteriaList: { List: lists[id].map((Omschrijving) => ({ Omschrijving })) } }),
+  });
+  const arrived = fakeDiscord();
+  await run();
+  assert.deepEqual(arrived.map((e) => e.title.split(',')[0]), ['Straat 2', 'Straat 3', 'Straat 1', 'Straat 0']);
+  assert.match(arrived[0].description, /Goede kans.*Dorp aan de Rivier/);
+  assert.doesNotMatch(arrived[2].description ?? '', /kans/i);
+  await run();
+  assert.equal(arrived.length, 4);
+  assert.deepEqual(byChance([]), []);
 });
 
 // ---- sending and remembering ----

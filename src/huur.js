@@ -1,6 +1,7 @@
 // The huur channel: DĀK regio Utrecht aanbod, filtered by config.json, alerts
 // for homes that were not in data/seen.json yet.
 
+import { byChance, chanceOf } from './chance.js';
 import { describeRules, disqualifiedBy, readConditions } from './conditions.js';
 import { matches } from './filter.js';
 import { mapLimit } from './http.js';
@@ -47,6 +48,7 @@ export async function runHuur({
         const { rules, priority } = readConditions(await fetchDetails(listing.id));
         listing.conditions = describeRules(rules, config.minimumIncome);
         listing.priority = priority;
+        listing.chance = chanceOf(listing, profile, config);
         const reason = disqualifiedBy(rules, profile, config.minimumIncome);
         if (reason) disqualified.set(listing.id, reason);
       } catch (error) {
@@ -83,6 +85,7 @@ export async function runHuur({
           `${String(listing.area).padStart(6)}m2 | ${listing.city}, ${listing.address}` +
           `${tags ? ` [${tags}]` : ''}${isNew}`,
       );
+      if (listing.chance && !process.env.GITHUB_ACTIONS) console.log(`      ${listing.chance.level}: ${listing.chance.reason}`);
     }
     console.log(`\n--- huur skipped (${skipped.length}) ---`);
     for (const { listing, reason } of skipped) {
@@ -105,9 +108,10 @@ export async function runHuur({
   }
 
   if (fresh.length) {
-    const unsent = new Set(fresh);
+    const ordered = byChance(fresh);
+    const unsent = new Set(ordered);
     try {
-      await notifyHuur(webhookUrl, fresh, (i) => unsent.delete(fresh[i]));
+      await notifyHuur(webhookUrl, ordered, (i) => unsent.delete(ordered[i]));
     } finally {
       // Also when sending failed halfway: what arrived must not be sent again,
       // and what did not arrive must be tried again next run.

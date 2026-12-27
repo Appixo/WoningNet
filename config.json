@@ -17,6 +17,7 @@
   "minEnergyLabel": null,
 
   "minimumIncome": { "single": 30250, "twoOrMore": 41050 },
+  "typicalWait": { "twoRooms": 9, "larger": 12 },
 
   "nieuwbouwHuur": {
     "enabled": true,

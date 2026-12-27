@@ -130,6 +130,26 @@ Many sociale huurwoningen just say "er geldt een minimuminkomen". The amounts be
 that are in `minimumIncome` in `config.json`. They change every January: see
 [Passend toewijzen](https://utrecht.mijndak.nl/Kennisbank/Verdeling-van-woningen/Passend-toewijzen).
 
+### Your chance per home
+
+DĀK does not look at who reacts first: the `Volgorde` list decides. Add two more keys
+to `PROFILE` and every alert starts with a good (🟢), fair (🟡) or poor (⚪) chance and
+the reason. The best ones come first; no home is left out for a poor chance.
+
+```
+PROFILE={"income":30000,"persons":1,"age":30,"registered":"2020-01-31","ties":["Houten"]}
+```
+
+- `registered`: the date your inschrijfduur counts from, as shown in DĀK.
+- `ties`: places where you have a maatschappelijke binding, usually six years in a row
+  within the last ten. Write them as DĀK does in "binding met ...". Remove a place once
+  that no longer holds.
+
+`typicalWait` in `config.json` is the number of years that is usually needed when only
+inschrijfduur decides, from the homes let in 2026 on
+[Verhuurd](https://utrecht.mijndak.nl/Verhuurd). It is an estimate: exceptions such as
+urgentie also go first, and are only shown in the list.
+
 **Note on `Jongeren` listings:** these usually cap at 23 or 28 and come with a
 `Jongerencontract` (temporary). At 28 you are on the boundary — the tool passes
 them through, but check the actual age limit on the listing itself.

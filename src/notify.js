@@ -110,7 +110,12 @@ function image(url) {
 
 // ---------------------------------------------------------------- huur ----
 
+const CHANCE = { good: '🟢 **Goede kans**', fair: '🟡 **Redelijke kans**', poor: '⚪ **Kleine kans**' };
+
+const chanceLine = ({ chance }) => (chance ? `${CHANCE[chance.level]}: ${chance.reason}` : '');
+
 function huurColor(listing) {
+  if (listing.chance?.level === 'good') return 0x27ae60; // green, whatever kind of home it is
   if (listing.isLoting) return 0xf5a623;      // orange — speed genuinely matters
   if (listing.isVrijeSector) return 0x9b51e0; // purple — no inschrijfduur needed
   return 0x2f80ed;                            // blue — regular aanbod
@@ -147,7 +152,7 @@ function huurEmbed(listing) {
   return {
     title: `${listing.address}, ${listing.city}${listing.units > 1 ? ` (${listing.units} woningen)` : ''}`,
     url: listing.url,
-    description: [listing.district, huurTags(listing).join(' · ')].filter(Boolean).join('\n'),
+    description: [chanceLine(listing), listing.district, huurTags(listing).join(' · ')].filter(Boolean).join('\n'),
     color: huurColor(listing),
     fields: [
       { name: 'Huur', value: listing.rentMax ? range(listing.rent, listing.rentMax, euro) : 'onbekend', inline: true },
@@ -168,7 +173,10 @@ function huurEmbed(listing) {
 export async function notifyHuur(webhookUrl, listings, onSent) {
   if (!listings.length) return;
   const n = listings.length;
-  const header = `🏠 **${n} nieuwe woning${n === 1 ? '' : 'en'}** in regio Utrecht`;
+  const good = listings.filter((l) => l.chance?.level === 'good').length;
+  const header =
+    `🏠 **${n} nieuwe woning${n === 1 ? '' : 'en'}** in regio Utrecht` +
+    (good ? `, 🟢 **${good} met een goede kans**` : '');
   await send(webhookUrl, header, listings.map(huurEmbed), onSent);
 }
 

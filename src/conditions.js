@@ -12,7 +12,16 @@ const amount = (s) => {
 };
 const euro = (n) => `€ ${n.toLocaleString('nl-NL')}`;
 
-/** PROFILE='{"income":30000,"persons":1,"age":30}', every key optional. */
+const isAmount = (v) => Number.isFinite(v) && v >= 0;
+const PROFILE_KEYS = {
+  income: isAmount,
+  persons: isAmount,
+  age: isAmount,
+  registered: (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)),
+  ties: (v) => Array.isArray(v) && v.every((place) => typeof place === 'string' && place.trim()),
+};
+
+/** PROFILE='{"income":30000,"persons":1,"age":30}', every key optional. See the README. */
 export function parseProfile(json) {
   if (!json?.trim()) return null;
   let profile;
@@ -21,10 +30,9 @@ export function parseProfile(json) {
   } catch {
     profile = null;
   }
-  const keys = ['income', 'persons', 'age'];
   const valid =
     profile && typeof profile === 'object' && !Array.isArray(profile) &&
-    Object.entries(profile).every(([key, value]) => keys.includes(key) && Number.isFinite(value) && value >= 0);
+    Object.entries(profile).every(([key, value]) => Object.hasOwn(PROFILE_KEYS, key) && PROFILE_KEYS[key](value));
   // The value itself stays out of the message: logs of a public repo are public.
   if (!valid) throw new Error('PROFILE is not valid. Expected JSON like {"income":30000,"persons":1,"age":30}');
   return { persons: 1, ...profile };
