@@ -36,6 +36,7 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_WEBHOOK_URL_KOOP: ${{ secrets.DISCORD_WEBHOOK_URL_KOOP }}
+          PROFILE: ${{ secrets.PROFILE }}
         run: node src/index.js ${{ inputs.dry_run && '--dry-run' || '' }}
 
       - name: Remember what we alerted on

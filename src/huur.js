@@ -1,7 +1,9 @@
 // The huur channel: DĀK regio Utrecht aanbod, filtered by config.json, alerts
 // for homes that were not in data/seen.json yet.
 
+import { describeRules, disqualifiedBy, readConditions } from './conditions.js';
 import { matches } from './filter.js';
+import { mapLimit } from './http.js';
 import { notifyHuur } from './notify.js';
 import { readJson, writeJson } from './store.js';
 
@@ -17,7 +19,11 @@ function prune(entries) {
   );
 }
 
-export async function runHuur({ config, region, listings, storePath, webhookUrl, dryRun, seedOnly }) {
+const DETAIL_CONCURRENCY = 4;
+
+export async function runHuur({
+  config, region, listings, fetchDetails, profile = null, storePath, webhookUrl, dryRun, seedOnly,
+}) {
   const matched = [];
   const skipped = [];
   for (const listing of listings) {
@@ -29,11 +35,42 @@ export async function runHuur({ config, region, listings, storePath, webhookUrl,
 
   const { data, existed } = await readJson(storePath, { entries: {} });
   const entries = data.entries ?? {};
-  const fresh = matched.filter(({ listing }) => !(listing.id in entries)).map((m) => m.listing);
+
+  // Conditions are one request per home, so only look them up where they matter:
+  // homes that would be sent now, or all matches when explaining a dry run.
+  const toCheck = matched.filter(({ listing }) => dryRun || !(listing.id in entries)).map((m) => m.listing);
+  const disqualified = new Map();
+  let unreadable = 0;
+  if (fetchDetails && !seedOnly) {
+    await mapLimit(toCheck, DETAIL_CONCURRENCY, async (listing) => {
+      try {
+        const { rules, priority } = readConditions(await fetchDetails(listing.id));
+        listing.conditions = describeRules(rules, config.minimumIncome);
+        listing.priority = priority;
+        const reason = disqualifiedBy(rules, profile, config.minimumIncome);
+        if (reason) disqualified.set(listing.id, reason);
+      } catch (error) {
+        // Never hide a home over this: send it and say the rules are unknown.
+        unreadable += 1;
+        listing.conditions = null;
+        if (unreadable === 1) console.warn(`[huur] Could not read the conditions of ${listing.address}: ${error.message}`);
+      }
+    });
+  }
+  if (disqualified.size) console.log(`[huur] ${disqualified.size} left out: your profile does not qualify`);
+
+  const qualified = matched.filter(({ listing }) => !disqualified.has(listing.id));
+  for (const { listing } of matched) {
+    if (!disqualified.has(listing.id)) continue;
+    // The logs of a public repo are public, and the exact rule says something about you.
+    const reason = process.env.GITHUB_ACTIONS ? 'your profile does not qualify' : disqualified.get(listing.id);
+    skipped.push({ listing, reason });
+  }
+  const fresh = qualified.filter(({ listing }) => !(listing.id in entries)).map((m) => m.listing);
 
   if (dryRun) {
-    console.log(`\n--- huur matches (${matched.length}) ---`);
-    for (const { listing } of matched) {
+    console.log(`\n--- huur matches (${qualified.length}) ---`);
+    for (const { listing } of qualified) {
       const tags = [
         listing.isLoting ? 'LOTING' : null,
         listing.isVrijeSector ? 'VRIJE SECTOR' : null,
@@ -55,7 +92,9 @@ export async function runHuur({ config, region, listings, storePath, webhookUrl,
   }
 
   const nextEntries = prune({ ...entries });
-  for (const { listing } of matched) nextEntries[listing.id] = listing.closesAt;
+  // Homes you do not qualify for are not remembered, so they still come through
+  // if your profile changes while they are open.
+  for (const { listing } of qualified) nextEntries[listing.id] = listing.closesAt;
 
   // A first run would otherwise fire every currently-open listing at once. Seed
   // silently instead, so the first real alert is a genuinely new home.

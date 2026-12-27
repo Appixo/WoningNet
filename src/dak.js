@@ -24,6 +24,7 @@ import { buildScreenVariables } from './payload.js';
 
 const ORIGIN = 'https://utrecht.mijndak.nl';
 const SCREEN_JS = '/scripts/DAKWP.Overzicht.Woningaanbod.mvc.js';
+const DETAIL_JS = '/scripts/DAKWP.HuisDetails.HuisDetails_WB.mvc.js';
 const MODULE_JS = '/scripts/DAKWP.controller.js';
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
@@ -146,7 +147,8 @@ function clientVariablesFor(swv) {
 /**
  * Fetch the full public aanbod for regio Utrecht.
  * Returns the raw publication records, each tagged with the site tab it came
- * from (Aanbod / Loting / VrijeSector / MiddenHuur / Koop / ParkerenOverig).
+ * from (Aanbod / Loting / VrijeSector / MiddenHuur / Koop / ParkerenOverig),
+ * and fetchDetails(id) for what only a home's own page has.
  */
 export async function fetchAanbod() {
   try {
@@ -212,5 +214,16 @@ async function fetchOnce() {
   // response changed, which must not pass for a quiet day.
   if (!seen.size) throw new Error('Portal returned an empty aanbod, which is never right for a whole region');
 
-  return { region: swv.Naam, listings: [...seen.values()] };
+  let detailVersion;
+  const fetchDetails = async (id) => {
+    detailVersion ??= getText(DETAIL_JS).then((js) => findApiVersion(js, 'DataActionGetPublicatieDetails', DETAIL_JS));
+    return call('/screenservices/DAKWP/HuisDetails/HuisDetails_WB/DataActionGetPublicatieDetails', {
+      versionInfo: { moduleVersion, apiVersion: await detailVersion },
+      viewName: 'HuisDetails.HuisDetails',
+      screenData: { variables: { Publicatie: { Publicatie: { PublicatieId: id } }, _publicatieInDataFetchStatus: 1 } },
+      clientVariables: clientVariablesFor(swv),
+    });
+  };
+
+  return { region: swv.Naam, listings: [...seen.values()], fetchDetails };
 }

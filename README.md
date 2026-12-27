@@ -108,7 +108,27 @@ Run the workflow once manually (**Actions → Watch woningaanbod → Run workflo
 | `minEnergyLabel` | e.g. `"C"` — rejects D and worse. Unknown labels are kept. |
 
 The shipped defaults suit a single person on a social-housing income: everything
-up to €933 (the 2026 liberalisatiegrens), 2+ rooms, no senior-restricted homes.
+up to €960 (the 2027 liberalisatiegrens, €959,71), 2+ rooms, no senior-restricted homes.
+
+### Only homes you qualify for
+
+DĀK shows "Je komt niet in aanmerking" on homes whose income, age or household
+rules you do not meet. The watcher can check those rules before it alerts you. Put
+your details in a third repository secret named `PROFILE` (or in `.env`), not in
+`config.json`, because everything in a public repo is public:
+
+```
+PROFILE={"income":30000,"persons":1,"age":30}
+```
+
+`income` is gross per year, and should match what is in your DĀK profile. Every key
+is optional, and without the secret nothing is left out. A rule the watcher does not
+know, or cannot read, never hides a home. Each alert lists the conditions and the
+order of priority (`Volgorde`), such as low incomes going before a loting.
+
+Many sociale huurwoningen just say "er geldt een minimuminkomen". The amounts behind
+that are in `minimumIncome` in `config.json`. They change every January: see
+[Passend toewijzen](https://utrecht.mijndak.nl/Kennisbank/Verdeling-van-woningen/Passend-toewijzen).
 
 **Note on `Jongeren` listings:** these usually cap at 23 or 28 and come with a
 `Jongerencontract` (temporary). At 28 you are on the boundary — the tool passes

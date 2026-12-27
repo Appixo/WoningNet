@@ -9,6 +9,7 @@ import { request, sleep } from './http.js';
 import { isOpenStatus } from './status.js';
 
 const EMBEDS_PER_MESSAGE = 10;
+const CHARS_PER_MESSAGE = 5800; // Discord allows 6000 over all embeds together
 const MAX_RATE_LIMIT_WAITS = 5;
 
 const euro = (amount) =>
@@ -45,6 +46,28 @@ async function post(webhookUrl, payload, waits = 0) {
   }
 }
 
+const embedLength = ({ title = '', description = '', footer, fields = [] }) =>
+  title.length + description.length + (footer?.text.length ?? 0) +
+  fields.reduce((sum, { name, value }) => sum + name.length + value.length, 0);
+
+// Splits embeds into messages that stay within both of Discord's limits.
+export function batches(embeds) {
+  const result = [];
+  let size = 0;
+  for (const embed of embeds) {
+    const length = embedLength(embed);
+    const current = result.at(-1);
+    if (current && current.length < EMBEDS_PER_MESSAGE && size + length <= CHARS_PER_MESSAGE) {
+      current.push(embed);
+      size += length;
+    } else {
+      result.push([embed]);
+      size = length;
+    }
+  }
+  return result;
+}
+
 // Calls onSent(index) for every embed that arrived, so that the caller can
 // remember those even when a later one fails.
 async function send(webhookUrl, header, embeds, onSent = () => {}) {
@@ -55,8 +78,8 @@ async function send(webhookUrl, header, embeds, onSent = () => {}) {
   };
 
   let refused = null;
-  for (let i = 0; i < embeds.length; i += EMBEDS_PER_MESSAGE) {
-    const batch = embeds.slice(i, i + EMBEDS_PER_MESSAGE);
+  let i = 0; // index of the first embed in this batch
+  for (const batch of batches(embeds)) {
     try {
       await deliver(batch);
       batch.forEach((_, j) => onSent(i + j));
@@ -74,6 +97,7 @@ async function send(webhookUrl, header, embeds, onSent = () => {}) {
         }
       }
     }
+    i += batch.length;
   }
   if (refused) throw refused;
 }
@@ -105,6 +129,20 @@ function huurTags(listing) {
 // "3", or "2 - 3" for a cluster whose homes differ.
 const range = (min, max, format = String) => (min === max ? format(max) : `${format(min)} - ${format(max)}`);
 
+// Discord refuses empty field values and anything over 1024 characters.
+const fieldText = (s) => (s.length > 1024 ? `${s.slice(0, 1023)}…` : s);
+
+function conditionFields({ conditions, priority }) {
+  if (conditions === null) return [{ name: 'Voorwaarden', value: 'Konden niet worden gelezen, check de advertentie', inline: false }];
+  return [
+    ...(conditions?.length ? [{ name: 'Voorwaarden', value: fieldText(conditions.join('\n')), inline: false }] : []),
+    // Whoever meets the first one goes first, so this shows your real chances.
+    ...(priority?.length
+      ? [{ name: 'Volgorde', value: fieldText(priority.map((p, i) => `${i + 1}. ${p}`).join('\n')), inline: false }]
+      : []),
+  ];
+}
+
 function huurEmbed(listing) {
   return {
     title: `${listing.address}, ${listing.city}${listing.units > 1 ? ` (${listing.units} woningen)` : ''}`,
@@ -119,6 +157,7 @@ function huurEmbed(listing) {
       { name: 'Energielabel', value: listing.energyLabel || 'onbekend', inline: true },
       { name: 'Verhuurder', value: listing.landlord || 'onbekend', inline: true },
       { name: 'Reageren tot', value: formatDeadline(listing.closesAt), inline: false },
+      ...conditionFields(listing),
     ],
     ...image(listing.photo),
     footer: { text: `DĀK regio Utrecht · id ${listing.id}` },

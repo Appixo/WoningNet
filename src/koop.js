@@ -10,6 +10,7 @@
 // Each run keeps its own store (data/seen-koop.json, data/seen-huur-projects.json),
 // separate from the DĀK huur store, so any of them can be reset independently.
 
+import { mapLimit } from './http.js';
 import { fetchProjects, fetchProjectDetail } from './nieuwbouw.js';
 import { pointInPolygon } from './geo.js';
 import { notifyProjects } from './notify.js';
@@ -84,20 +85,6 @@ export function koopMatches(item, cfg) {
     }
   }
   return { matched: true };
-}
-
-// Fetch detail pages a few at a time rather than all at once.
-async function mapLimit(items, limit, fn) {
-  const results = new Array(items.length);
-  let next = 0;
-  async function worker() {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await fn(items[i], i);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return results;
 }
 
 function describeEvent(event) {

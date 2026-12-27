@@ -15,12 +15,14 @@
 //
 // A source that cannot be reached does not fail the run: src/health.js reports it
 // on Discord once it has been down for a while. The run only exits non-zero for
-// things Discord cannot tell you about: a missing webhook, or Discord refusing it.
+// things Discord cannot tell you about: a missing webhook, Discord refusing it, or
+// a PROFILE that cannot be read.
 
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { parseProfile } from './conditions.js';
 import { fetchAanbod } from './dak.js';
 import { normalize } from './listing.js';
 import { updateHealth } from './health.js';
@@ -67,6 +69,7 @@ async function main() {
   const config = JSON.parse(await readFile(join(ROOT, 'config.json'), 'utf8'));
   const sends = !dryRun && !seedOnly;
   const shared = { dryRun, seedOnly };
+  const profile = parseProfile(process.env.PROFILE);
 
   if (sends && enabled('huur') && !process.env[HUUR]) {
     throw new Error(`${HUUR} is not set. Add it as a repository secret.`);
@@ -88,8 +91,8 @@ async function main() {
   // DĀK serves both channels: its huurwoningen, and the odd koopwoning.
   let dak = null;
   await attempt('huur', async () => {
-    const { region, listings } = await fetchAanbod();
-    dak = { region, listings: listings.map(normalize) };
+    const { region, listings, fetchDetails } = await fetchAanbod();
+    dak = { region, listings: listings.map(normalize), fetchDetails };
   });
 
   if (enabled('huur') && dak) {
@@ -99,6 +102,8 @@ async function main() {
         config,
         region: dak.region,
         listings: dak.listings.filter((l) => !l.isKoop),
+        fetchDetails: dak.fetchDetails,
+        profile,
         storePath: dataPath('seen.json'),
         webhookUrl: process.env[HUUR],
       }),

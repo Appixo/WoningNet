@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 
+import { disqualifiedBy, parseProfile, readConditions } from '../src/conditions.js';
 import { fetchAanbod, findApiVersion } from '../src/dak.js';
 import { matches } from '../src/filter.js';
 import { updateHealth } from '../src/health.js';
@@ -97,6 +98,64 @@ test('knows which project statuses are open', () => {
   for (const s of ['Binnenkort in verkoop', 'Aangekondigd', 'Verkocht', 'Inschrijving gesloten', undefined]) assert.ok(!isOpenStatus(s), s);
 });
 
+// ---- who qualifies ----
+
+const rulesOf = (...pairs) =>
+  readConditions({ SelectieCriteriaList: { List: pairs.map(([Label, Omschrijving]) => ({ Label, Omschrijving })) } }).rules;
+const MINIMUM = ['Minimuminkomen', 'Er geldt een  <a href="https://x.test"><u>minimuminkomen</u></a>'];
+const limits = { single: 30250, twoOrMore: 41050 };
+
+test('checks income against the rules for your household', () => {
+  const sociaal = rulesOf(
+    ['Maximuminkomen 1 persoon', 'Je inkomen is niet hoger dan € 53305'],
+    ['Maximuminkomen 2 of meer personen', 'Je inkomen is niet hoger dan € 58863'],
+    MINIMUM,
+  );
+  const why = (income, persons = 1) => disqualifiedBy(sociaal, { income, persons }, limits);
+  assert.match(why(30250), /minimum income/);
+  assert.equal(why(30251), null);
+  assert.equal(why(53305), null);
+  assert.match(why(53306), /maximum income/);
+  assert.match(why(41050, 2), /minimum income/);
+  assert.equal(why(55000, 2), null);
+
+  const midden = rulesOf(['Minimuminkomen 1 persoon', 'Je inkomen is hoger dan € 53305']);
+  assert.match(disqualifiedBy(midden, { income: 50000, persons: 1 }, limits), /53/);
+  assert.equal(disqualifiedBy(midden, { income: 50000, persons: 2 }, limits), null);
+});
+
+test('checks age and household size', () => {
+  const why = (rule, profile) => disqualifiedBy(rulesOf(rule), { persons: 1, ...profile }, limits);
+  const young = ['Maximum leeftijd', 'U bent jonger dan 28 jaar'];
+  assert.equal(why(young, { age: 27 }), null);
+  assert.match(why(young, { age: 28 }), /younger than 28/);
+  assert.match(why(['Minimum leeftijd', 'Jij of je partner bent 55 jaar of ouder'], { age: 54 }), /from 55/);
+  assert.match(why(['Minimum aantal personen', '3'], {}), /at least 3/);
+});
+
+test('without a profile, or with a rule it does not know, a home is kept', () => {
+  assert.equal(disqualifiedBy(rulesOf(MINIMUM), null, limits), null);
+  assert.equal(disqualifiedBy(rulesOf(MINIMUM), { persons: 1, age: 30 }, limits), null);
+  assert.equal(disqualifiedBy(rulesOf(['Maximum leeftijd', 'iets nieuws']), { persons: 1, age: 99 }, limits), null);
+  assert.equal(parseProfile(''), null);
+  assert.throws(() => parseProfile('{"income":"12345"}'), (e) => !e.message.includes('12345'));
+});
+
+test('leaves out a home you do not qualify for, but not one it cannot check', async () => {
+  const listings = homes(3);
+  const run = await huurRunner(listings, {
+    profile: { income: 20000, persons: 1 },
+    fetchDetails: async (id) => {
+      if (id === 'h2') throw new Error('down');
+      return { SelectieCriteriaList: { List: id === 'h0' ? [{ Label: MINIMUM[0], Omschrijving: MINIMUM[1] }] : [] } };
+    },
+  });
+  const arrived = fakeDiscord();
+  await run();
+  assert.deepEqual(arrived.map((e) => e.title.split(',')[0]), ['Straat 1', 'Straat 2']);
+  assert.match(arrived[1].fields.at(-1).value, /niet worden gelezen/);
+});
+
 // ---- sending and remembering ----
 
 test('alerts once per home', async () => {
@@ -115,11 +174,14 @@ test('alerts once per home', async () => {
   assert.match(sent[0].embeds[0].title, /Hoeufftlaan .* \(5 woningen\)/);
 });
 
-// Like the real Discord: refuses a message if any embed in it is invalid.
+// Like the real Discord: refuses a message if any embed in it is invalid, or if
+// it is too long as a whole.
 function fakeDiscord({ refuse = () => false } = {}) {
   const arrived = [];
   globalThis.fetch = async (url, options) => {
     const { embeds } = JSON.parse(options.body);
+    const chars = embeds.flatMap((e) => [e.title, e.description ?? '', e.footer?.text ?? '', ...e.fields.flatMap((f) => [f.name, f.value])]);
+    if (embeds.length > 10 || chars.join('').length > 6000) return Response.json({ embeds: ['too long'] }, { status: 400 });
     const bad = embeds.findIndex((e) => refuse(e) || /\s/.test(e.image?.url ?? ''));
     if (bad !== -1) return Response.json({ embeds: [String(bad)] }, { status: 400 });
     arrived.push(...embeds);
@@ -128,10 +190,10 @@ function fakeDiscord({ refuse = () => false } = {}) {
   return arrived;
 }
 
-async function huurRunner(listings) {
+async function huurRunner(listings, extra = {}) {
   const storePath = join(await mkdtemp(join(tmpdir(), 'woningnet-')), 'seen.json');
   await writeFile(storePath, '{"entries":{}}');
-  return () => runHuur({ config, region: 'x', listings, storePath, webhookUrl: 'https://discord.test/hook' });
+  return () => runHuur({ config, region: 'x', listings, storePath, webhookUrl: 'https://discord.test/hook', ...extra });
 }
 
 const homes = (n) => Array.from({ length: n }, (_, i) => ({ ...normalize(raw.cluster), id: `h${i}`, address: `Straat ${i}` }));
@@ -141,6 +203,19 @@ test('sends a photo link with spaces in a form Discord accepts', async () => {
   const arrived = fakeDiscord();
   await (await huurRunner([{ ...home, photo: 'https://img.test/3523 CC/a.jpg' }]))();
   assert.equal(arrived[0].image.url, 'https://img.test/3523%20CC/a.jpg');
+});
+
+test('long alerts are spread over messages Discord accepts, each sent once', async () => {
+  const priority = Array.from({ length: 9 }, () => 'Voorrang voor woningzoekenden uit de wijk met een stadsurgentie');
+  const listings = homes(13);
+  const details = { SorteerCriteriaList: { List: priority.map((Omschrijving) => ({ Omschrijving })) } };
+  const run = await huurRunner(listings.map((l) => ({ ...l, photo: 'https://img.test/a.jpg' })), { fetchDetails: async () => details });
+  const arrived = fakeDiscord();
+  await run();
+  await run();
+  assert.equal(arrived.length, 13);
+  // A photo missing here would mean it only got through by the one-by-one fallback.
+  assert.ok(arrived.every((e) => e.image));
 });
 
 test('one home Discord refuses does not block or repeat the others', async () => {
