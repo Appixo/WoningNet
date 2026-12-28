@@ -12,6 +12,7 @@ import { updateHealth } from '../src/health.js';
 import { request } from '../src/http.js';
 import { runHuur } from '../src/huur.js';
 import { normalize } from '../src/listing.js';
+import { batches } from '../src/notify.js';
 import { isOpenStatus } from '../src/status.js';
 
 const raw = JSON.parse(await readFile(new URL('./listings.json', import.meta.url), 'utf8'));
@@ -154,7 +155,7 @@ test('leaves out a home you do not qualify for, but not one it cannot check', as
   const arrived = fakeDiscord();
   await run();
   assert.deepEqual(arrived.map((e) => e.title.split(',')[0]), ['Straat 1', 'Straat 2']);
-  assert.match(arrived[1].fields.at(-1).value, /niet worden gelezen/);
+  assert.match(arrived[1].description, /Kans onbekend/);
 });
 
 // ---- your chances ----
@@ -222,7 +223,9 @@ test('sends the best chances first, and still sends every home once', async () =
   const arrived = fakeDiscord();
   await run();
   assert.deepEqual(arrived.map((e) => e.title.split(',')[0]), ['Straat 2', 'Straat 3', 'Straat 1', 'Straat 0']);
-  assert.match(arrived[0].description, /Goede kans.*Dorp aan de Rivier/);
+  assert.equal(arrived[0].description, '🟢 **Goede kans**');
+  // Title, chance and photo: everything else is on the page of the home.
+  assert.ok(arrived.every((e) => !e.fields && !e.footer));
   assert.doesNotMatch(arrived[2].description ?? '', /kans/i);
   await run();
   assert.equal(arrived.length, 4);
@@ -253,7 +256,7 @@ function fakeDiscord({ refuse = () => false } = {}) {
   const arrived = [];
   globalThis.fetch = async (url, options) => {
     const { embeds } = JSON.parse(options.body);
-    const chars = embeds.flatMap((e) => [e.title, e.description ?? '', e.footer?.text ?? '', ...e.fields.flatMap((f) => [f.name, f.value])]);
+    const chars = embeds.flatMap((e) => [e.title, e.description ?? '', e.footer?.text ?? '', ...(e.fields ?? []).flatMap((f) => [f.name, f.value])]);
     if (embeds.length > 10 || chars.join('').length > 6000) return Response.json({ embeds: ['too long'] }, { status: 400 });
     const bad = embeds.findIndex((e) => refuse(e) || /\s/.test(e.image?.url ?? ''));
     if (bad !== -1) return Response.json({ embeds: [String(bad)] }, { status: 400 });
@@ -278,17 +281,21 @@ test('sends a photo link with spaces in a form Discord accepts', async () => {
   assert.equal(arrived[0].image.url, 'https://img.test/3523%20CC/a.jpg');
 });
 
-test('long alerts are spread over messages Discord accepts, each sent once', async () => {
-  const priority = Array.from({ length: 9 }, () => 'Voorrang voor woningzoekenden uit de wijk met een stadsurgentie');
-  const listings = homes(13);
-  const details = { SorteerCriteriaList: { List: priority.map((Omschrijving) => ({ Omschrijving })) } };
-  const run = await huurRunner(listings.map((l) => ({ ...l, photo: 'https://img.test/a.jpg' })), { fetchDetails: async () => details });
+test('many homes are spread over messages Discord accepts, each sent once', async () => {
+  const run = await huurRunner(homes(13).map((l) => ({ ...l, photo: 'https://img.test/a.jpg' })));
   const arrived = fakeDiscord();
   await run();
   await run();
   assert.equal(arrived.length, 13);
   // A photo missing here would mean it only got through by the one-by-one fallback.
   assert.ok(arrived.every((e) => e.image));
+});
+
+test('long embeds are split by length too', () => {
+  const embeds = Array.from({ length: 9 }, (_, i) => ({ title: `${i}`, fields: [{ name: 'n', value: 'x'.repeat(1000) }] }));
+  const messages = batches(embeds);
+  assert.deepEqual(messages.flat(), embeds);
+  assert.deepEqual(messages.map((m) => m.length), [5, 4]);
 });
 
 test('one home Discord refuses does not block or repeat the others', async () => {

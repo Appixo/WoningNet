@@ -6,15 +6,14 @@
 // is which large groups are placed before you, and what decides after that.
 
 const YEAR = 365.25 * 24 * 60 * 60 * 1000;
-const RANK = { good: 0, fair: 1, poor: 3 };
-const UNKNOWN = 2;
+const RANK = { good: 0, fair: 1, unknown: 2, poor: 3 };
 
 const plain = (s) => s.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim();
 
 // One line of the list: { mine } says whether you are in that group (null when your
 // profile does not tell), { perk } is set when being in it is a real advantage.
 // Returns null for what does not sort large groups: urgentie, doorschuivers and
-// other exceptions, which are few people and still shown in the alert.
+// other exceptions, which are few people.
 function group(line, { income, persons, age, ties }, limits) {
   const known = (value, test) => (value == null ? null : test(value));
   let match;
@@ -83,6 +82,6 @@ export function chanceOf(listing, profile, config, now = Date.now()) {
 
 /** Best chances first; homes with the same chance keep their order. */
 export function byChance(listings) {
-  const rank = ({ chance }) => (chance ? RANK[chance.level] : UNKNOWN);
+  const rank = ({ chance }) => RANK[chance?.level ?? 'unknown'];
   return [...listings].sort((a, b) => rank(a) - rank(b));
 }

@@ -12,9 +12,6 @@ const EMBEDS_PER_MESSAGE = 10;
 const CHARS_PER_MESSAGE = 5800; // Discord allows 6000 over all embeds together
 const MAX_RATE_LIMIT_WAITS = 5;
 
-const euro = (amount) =>
-  new Intl.NumberFormat('nl-NL', { style: 'currency', currency: 'EUR' }).format(amount);
-
 function formatDeadline(iso) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return 'onbekend';
@@ -110,9 +107,7 @@ function image(url) {
 
 // ---------------------------------------------------------------- huur ----
 
-const CHANCE = { good: '🟢 **Goede kans**', fair: '🟡 **Redelijke kans**', poor: '⚪ **Kleine kans**' };
-
-const chanceLine = ({ chance }) => (chance ? `${CHANCE[chance.level]}: ${chance.reason}` : '');
+const CHANCE = { good: '🟢 **Goede kans**', fair: '🟡 **Redelijke kans**', poor: '⚪ **Kleine kans**', unknown: '❔ **Kans onbekend**' };
 
 function huurColor(listing) {
   if (listing.chance?.level === 'good') return 0x27ae60; // green, whatever kind of home it is
@@ -121,52 +116,15 @@ function huurColor(listing) {
   return 0x2f80ed;                            // blue — regular aanbod
 }
 
-function huurTags(listing) {
-  const tags = [];
-  if (listing.isLoting) tags.push('LOTING');
-  if (listing.isVrijeSector) tags.push('VRIJE SECTOR');
-  if (listing.isNieuwbouw) tags.push('NIEUWBOUW');
-  const label = listing.label.toUpperCase();
-  if (label && !tags.includes(label)) tags.push(label);
-  return tags;
-}
-
-// "3", or "2 - 3" for a cluster whose homes differ.
-const range = (min, max, format = String) => (min === max ? format(max) : `${format(min)} - ${format(max)}`);
-
-// Discord refuses empty field values and anything over 1024 characters.
-const fieldText = (s) => (s.length > 1024 ? `${s.slice(0, 1023)}…` : s);
-
-function conditionFields({ conditions, priority }) {
-  if (conditions === null) return [{ name: 'Voorwaarden', value: 'Konden niet worden gelezen, check de advertentie', inline: false }];
-  return [
-    ...(conditions?.length ? [{ name: 'Voorwaarden', value: fieldText(conditions.join('\n')), inline: false }] : []),
-    // Whoever meets the first one goes first, so this shows your real chances.
-    ...(priority?.length
-      ? [{ name: 'Volgorde', value: fieldText(priority.map((p, i) => `${i + 1}. ${p}`).join('\n')), inline: false }]
-      : []),
-  ];
-}
-
+// Only what you need to decide whether to click. Rent, conditions and the rest are
+// on the page itself.
 function huurEmbed(listing) {
   return {
     title: `${listing.address}, ${listing.city}${listing.units > 1 ? ` (${listing.units} woningen)` : ''}`,
     url: listing.url,
-    description: [chanceLine(listing), listing.district, huurTags(listing).join(' · ')].filter(Boolean).join('\n'),
+    description: listing.chance ? CHANCE[listing.chance.level] : undefined,
     color: huurColor(listing),
-    fields: [
-      { name: 'Huur', value: listing.rentMax ? range(listing.rent, listing.rentMax, euro) : 'onbekend', inline: true },
-      { name: 'Kamers', value: range(listing.roomsMin, listing.rooms), inline: true },
-      { name: 'Oppervlakte', value: `${range(listing.areaMin, listing.area)} m²`, inline: true },
-      { name: 'Type', value: listing.type || 'onbekend', inline: true },
-      { name: 'Energielabel', value: listing.energyLabel || 'onbekend', inline: true },
-      { name: 'Verhuurder', value: listing.landlord || 'onbekend', inline: true },
-      { name: 'Reageren tot', value: formatDeadline(listing.closesAt), inline: false },
-      ...conditionFields(listing),
-    ],
     ...image(listing.photo),
-    footer: { text: `DĀK regio Utrecht · id ${listing.id}` },
-    timestamp: listing.publishedAt,
   };
 }
 

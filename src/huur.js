@@ -2,7 +2,7 @@
 // for homes that were not in data/seen.json yet.
 
 import { byChance, chanceOf } from './chance.js';
-import { describeRules, disqualifiedBy, readConditions } from './conditions.js';
+import { disqualifiedBy, readConditions } from './conditions.js';
 import { matches } from './filter.js';
 import { mapLimit } from './http.js';
 import { notifyHuur } from './notify.js';
@@ -46,7 +46,6 @@ export async function runHuur({
     await mapLimit(toCheck, DETAIL_CONCURRENCY, async (listing) => {
       try {
         const { rules, priority } = readConditions(await fetchDetails(listing.id));
-        listing.conditions = describeRules(rules, config.minimumIncome);
         listing.priority = priority;
         listing.chance = chanceOf(listing, profile, config);
         const reason = disqualifiedBy(rules, profile, config.minimumIncome);
@@ -54,7 +53,7 @@ export async function runHuur({
       } catch (error) {
         // Never hide a home over this: send it and say the rules are unknown.
         unreadable += 1;
-        listing.conditions = null;
+        listing.chance = { level: 'unknown', reason: 'voorwaarden konden niet worden gelezen' };
         if (unreadable === 1) console.warn(`[huur] Could not read the conditions of ${listing.address}: ${error.message}`);
       }
     });

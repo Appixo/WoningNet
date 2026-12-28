@@ -123,8 +123,7 @@ PROFILE={"income":30000,"persons":1,"age":30}
 
 `income` is gross per year, and should match what is in your DĀK profile. Every key
 is optional, and without the secret nothing is left out. A rule the watcher does not
-know, or cannot read, never hides a home. Each alert lists the conditions and the
-order of priority (`Volgorde`), such as low incomes going before a loting.
+know, or cannot read, never hides a home.
 
 Many sociale huurwoningen just say "er geldt een minimuminkomen". The amounts behind
 that are in `minimumIncome` in `config.json`. They change every January: see
@@ -133,8 +132,9 @@ that are in `minimumIncome` in `config.json`. They change every January: see
 ### Your chance per home
 
 DĀK does not look at who reacts first: the `Volgorde` list decides. Add two more keys
-to `PROFILE` and every alert starts with a good (🟢), fair (🟡) or poor (⚪) chance and
-the reason. The best ones come first; no home is left out for a poor chance.
+to `PROFILE` and every alert shows a good (🟢), fair (🟡) or poor (⚪) chance. The best
+ones come first; no home is left out for a poor chance. `npm run dry-run:huur`
+also prints the reason.
 
 ```
 PROFILE={"income":30000,"persons":1,"age":30,"registered":"2020-01-31","ties":["Houten"]}
@@ -148,7 +148,7 @@ PROFILE={"income":30000,"persons":1,"age":30,"registered":"2020-01-31","ties":["
 `typicalWait` in `config.json` is the number of years that is usually needed when only
 inschrijfduur decides, from the homes let in 2026 on
 [Verhuurd](https://utrecht.mijndak.nl/Verhuurd). It is an estimate: exceptions such as
-urgentie also go first, and are only shown in the list.
+urgentie also go first, and are only shown on the page of the home.
 
 **Note on `Jongeren` listings:** these usually cap at 23 or 28 and come with a
 `Jongerencontract` (temporary). At 28 you are on the boundary — the tool passes

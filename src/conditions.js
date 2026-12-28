@@ -88,12 +88,3 @@ export function disqualifiedBy(rules, profile, limits) {
   }
   return null;
 }
-
-/** The rules as short lines for an alert. */
-export function describeRules(rules, limits) {
-  return rules.map(({ label, text: rule }) =>
-    /^minimuminkomen$/i.test(label) && amount(rule) == null && limits
-      ? `Minimuminkomen: meer dan ${euro(limits.single)} (1 persoon) of ${euro(limits.twoOrMore)} (2 of meer)`
-      : `${label}: ${rule}`,
-  );
-}
