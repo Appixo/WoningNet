@@ -1,1 +1,14 @@
-{}
+{
+  "huur:nieuwbouw": {
+    "failures": 1,
+    "since": "2026-12-30T03:11:51.349Z",
+    "error": "GET https://nieuwbouw.nl/aanbod/huur/stichtse-vecht returned 403",
+    "alertedAt": null
+  },
+  "koop": {
+    "failures": 1,
+    "since": "2026-12-30T03:11:51.349Z",
+    "error": "GET https://nieuwbouw.nl/aanbod/koop/stichtse-vecht returned 403",
+    "alertedAt": null
+  }
+}
