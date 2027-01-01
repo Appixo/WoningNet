@@ -1,12 +1,12 @@
 {
   "huur:nieuwbouw": {
-    "failures": 1,
+    "failures": 2,
     "since": "2026-12-31T19:47:19.290Z",
     "error": "nieuwbouw.nl is unreachable (ETIMEDOUT)",
     "alertedAt": null
   },
   "koop": {
-    "failures": 1,
+    "failures": 2,
     "since": "2026-12-31T19:47:19.290Z",
     "error": "nieuwbouw.nl is unreachable (ETIMEDOUT)",
     "alertedAt": null
