@@ -1,6 +1,6 @@
 {
   "huur": {
-    "failures": 4,
+    "failures": 5,
     "since": "2027-01-01T16:36:30.512Z",
     "error": "Portal did not hand out a session cookie",
     "alertedAt": "2027-01-02T09:52:37.736Z"
